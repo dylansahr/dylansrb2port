@@ -4,6 +4,7 @@ import { endpoint, engineVersion, normalizeAddress } from "./directory.mjs";
 import { createAddonDownload } from "./addon-download.mjs";
 import { createTouchControls } from "./touch-controls.mjs";
 import { backend, hostedOnPages } from "./backend.mjs";
+import { restoreServerTics, serverTicsPacket, sharedTicsPacket } from "./server-tics.mjs";
 
 const byId = id => document.getElementById(id);
 const siteTitle = document.title;
@@ -156,9 +157,9 @@ screen.addEventListener("touchmove", event => {
   if (event.touches.length > 1) event.preventDefault();
 }, { passive: false });
 
-async function readJson(path, timeout = 10_000) {
+async function readJson(path, timeout = 10_000, cache = "no-store") {
   const response = await fetch(new URL(path, backend), {
-    cache: "no-store",
+    cache,
     signal: AbortSignal.timeout(timeout),
   });
   const body = await response.json();
@@ -184,13 +185,14 @@ function publishDirectory(rows, status) {
   directoryResult = 2;
 }
 
-function requestServerDirectory() {
-  if (directoryRequest) return;
+function requestServerDirectory(refresh = true) {
+  if (directoryRequest || document.hidden) return;
   if (!joining && !transport?.attached) setGameStatus("Ready. Click the game to use the keyboard.");
   const local = getLocalRelay();
+  const cache = refresh ? "no-cache" : "default";
   // Let Render probe servers while the browser is fetching the list of names.
-  const liveStatus = hostedOnPages ? readJson("/directory-status", 6500).catch(() => null) : null;
-  directoryRequest = Promise.all([readJson("/api/servers").catch(() => null), local]).then(async ([directory, config]) => {
+  const liveStatus = hostedOnPages ? readJson("/directory-status", 6500, cache).catch(() => null) : null;
+  directoryRequest = Promise.all([readJson("/api/servers", 10_000, cache).catch(() => null), local]).then(async ([directory, config]) => {
     if (!directory && !config?.extraServer) throw new Error("Directory unavailable");
     relayReady = Boolean(config?.available || directory?.statusUrl);
     const rows = (directory?.rooms || []).filter(room => room.id > 0).map(room =>
@@ -213,7 +215,7 @@ function requestServerDirectory() {
     publishDirectory(rows, directory?.status || {});
     if (directory?.statusUrl && !directory.status) {
       const report = directory.statusUrl === "/directory-status" && liveStatus
-        ? liveStatus : readJson(directory.statusUrl, 6500).catch(() => null);
+        ? liveStatus : readJson(directory.statusUrl, 6500, cache).catch(() => null);
       const relayReport = await report;
       if (relayReport?.status) publishDirectory(rows, relayReport.status);
     }
@@ -280,6 +282,7 @@ function openTransport(server, config) {
   url.searchParams.set("address", server.address);
   url.searchParams.set("port", String(server.port));
   url.searchParams.set("fast", "1");
+  url.searchParams.set("shareTics", "1");
   const credential = config.ticket ? `ticket.${config.ticket}` : `key.${config.key}`;
   const socket = new WebSocket(url, ["srb2-netplay-v1", credential]);
   socket.binaryType = "arraybuffer";
@@ -287,6 +290,7 @@ function openTransport(server, config) {
     socket, server, attached: false, cachedAddons: new Set(),
     packets: new Array(packetQueueSize), nextPacket: 0, lastPacket: 0,
   };
+  let previousTics;
   function enqueue(bytes) {
     if (state.lastPacket - state.nextPacket < packetQueueSize) {
       state.packets[state.lastPacket++ % packetQueueSize] = bytes;
@@ -294,7 +298,15 @@ function openTransport(server, config) {
   }
   function receive(frame) {
     if (frame.byteLength <= packetLimit) {
-      if (frame.byteLength >= 8) enqueue(new Uint8Array(frame));
+      if (frame.byteLength < 8) return;
+      const bytes = new Uint8Array(frame);
+      const packet = bytes[6] === sharedTicsPacket ? restoreServerTics(bytes, previousTics, packetLimit) : bytes;
+      if (!packet) {
+        socket.close(4002, "Invalid relay game packet");
+        return;
+      }
+      if (packet[6] === serverTicsPacket) previousTics = packet;
+      enqueue(packet);
       return;
     }
     if (frame.byteLength > 26 * 1024) return;
