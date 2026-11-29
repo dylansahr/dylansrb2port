@@ -112,6 +112,40 @@ function setScreenFill(fill) {
     // The current session still keeps the selected display mode.
   }
 }
+
+const isFullscreen = () => document.fullscreenElement === screen;
+let fullscreenPending = false;
+
+async function setFullscreen(enabled) {
+  if (fullscreenPending || enabled === isFullscreen()) return;
+  fullscreenPending = true;
+  try {
+    if (enabled) await screen.requestFullscreen();
+    else await document.exitFullscreen();
+  } catch {
+    if (!running || joining) return;
+    const message = "This browser couldn’t switch fullscreen.";
+    setGameStatus(message, true);
+    setTimeout(() => {
+      if (gameStatus.textContent === message) setGameStatus("");
+    }, 4000);
+  } finally {
+    fullscreenPending = false;
+  }
+}
+
+document.addEventListener("fullscreenchange", () => {
+  fitGame();
+  if (running) canvas.focus({ preventScroll: true });
+});
+document.addEventListener("keydown", event => {
+  if (!running || !document.fullscreenEnabled || event.key !== "F11" ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat) void setFullscreen(!isFullscreen());
+}, { capture: true });
+
 screen.addEventListener("contextmenu", event => event.preventDefault());
 
 // WebKit can allow pinch zoom despite the viewport limits.
@@ -154,6 +188,8 @@ function requestServerDirectory() {
   if (directoryRequest) return;
   if (!joining && !transport?.attached) setGameStatus("Ready. Click the game to use the keyboard.");
   const local = getLocalRelay();
+  // Let Render probe servers while the browser is fetching the list of names.
+  const liveStatus = hostedOnPages ? readJson("/directory-status", 6500).catch(() => null) : null;
   directoryRequest = Promise.all([readJson("/api/servers").catch(() => null), local]).then(async ([directory, config]) => {
     if (!directory && !config?.extraServer) throw new Error("Directory unavailable");
     relayReady = Boolean(config?.available || directory?.statusUrl);
@@ -176,7 +212,9 @@ function requestServerDirectory() {
     // Joining only needs the Master Server listing. Live counts can arrive later.
     publishDirectory(rows, directory?.status || {});
     if (directory?.statusUrl && !directory.status) {
-      const relayReport = await readJson(directory.statusUrl, 6500).catch(() => null);
+      const report = directory.statusUrl === "/directory-status" && liveStatus
+        ? liveStatus : readJson(directory.statusUrl, 6500).catch(() => null);
+      const relayReport = await report;
       if (relayReport?.status) publishDirectory(rows, relayReport.status);
     }
   }).catch(() => { directoryResult = -1; }).finally(() => { directoryRequest = null; });
@@ -484,6 +522,8 @@ async function startGame() {
       locateFile: filename => new URL(filename + buildQuery, import.meta.url).href,
       getScreenFill: () => viewport.classList.contains("filled"),
       setScreenFill,
+      isFullscreen,
+      setFullscreen,
       srb2Transport: gameTransport,
       addonDownload,
       nextTouchButton: touch.nextButton,
