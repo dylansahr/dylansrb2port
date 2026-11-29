@@ -31,7 +31,6 @@ if (requestPointerLock) {
 }
 const screen = byId("screen");
 const viewport = byId("game-viewport");
-const stretch = byId("stretch");
 const gameNotice = byId("game-notice");
 const gameMessage = byId("game-message");
 const cancelJoin = byId("cancel-join");
@@ -83,33 +82,36 @@ function setGameStatus(message, error = false) {
 function fitGame() {
   const { width, height } = canvas;
   if (!running || !width || !height) return;
-  const scale = Math.min(viewport.clientWidth / width, viewport.clientHeight / height);
-  canvas.style.setProperty("--game-width", `${width * scale}px`);
-  canvas.style.setProperty("--game-height", `${height * scale}px`);
+  const bounds = viewport.getBoundingClientRect();
+  const pixelRatio = window.devicePixelRatio || 1;
+  const outputWidth = Math.floor(bounds.width * pixelRatio);
+  const outputHeight = Math.floor(bounds.height * pixelRatio);
+  const scale = Math.min(outputWidth / width, outputHeight / height);
+  canvas.style.setProperty("--game-width", `${Math.round(width * scale) / pixelRatio}px`);
+  canvas.style.setProperty("--game-height", `${Math.round(height * scale) / pixelRatio}px`);
 }
 
 new ResizeObserver(fitGame).observe(viewport);
 new MutationObserver(fitGame).observe(canvas, { attributeFilter: ["width", "height"] });
+window.addEventListener("resize", fitGame);
 
-const stretchPreference = "srb2-stretch";
+const screenFillPreference = "srb2-stretch";
 try {
-  if (localStorage.getItem(stretchPreference) === "true") {
-    viewport.classList.add("stretched");
-    stretch.setAttribute("aria-pressed", "true");
-  }
+  viewport.classList.toggle("filled", localStorage.getItem(screenFillPreference) === "true");
 } catch {
-  // The setting can still be used when browser storage is unavailable.
+  // Fit is the default when browser storage is unavailable.
 }
-stretch.addEventListener("click", () => {
-  const enabled = viewport.classList.toggle("stretched");
-  stretch.setAttribute("aria-pressed", String(enabled));
+
+function setScreenFill(fill) {
+  // Older engine configs may still contain their own fullscreenscale value.
+  if (!running) return;
+  viewport.classList.toggle("filled", fill);
   try {
-    localStorage.setItem(stretchPreference, String(enabled));
+    localStorage.setItem(screenFillPreference, String(fill));
   } catch {
     // The current session still keeps the selected display mode.
   }
-  canvas.focus({ preventScroll: true });
-});
+}
 screen.addEventListener("contextmenu", event => event.preventDefault());
 
 // WebKit can allow pinch zoom despite the viewport limits.
@@ -447,7 +449,6 @@ function launchFailed(message) {
   touch.setActive(false);
   clearInterval(syncTimer);
   gameTransport.detach();
-  stretch.hidden = true;
   canvas.hidden = true;
   screen.classList.remove("running");
   loader.hidden = false;
@@ -481,6 +482,8 @@ async function startGame() {
     runtime = await createGame({
       canvas,
       locateFile: filename => new URL(filename + buildQuery, import.meta.url).href,
+      getScreenFill: () => viewport.classList.contains("filled"),
+      setScreenFill,
       srb2Transport: gameTransport,
       addonDownload,
       nextTouchButton: touch.nextButton,
@@ -514,7 +517,6 @@ async function startGame() {
         setGameStatus("Ready. Click the game to use the keyboard.");
         touch.setActive(true);
         fitGame();
-        stretch.hidden = false;
         canvas.focus({ preventScroll: true });
       },
       requestServerDirectory,
