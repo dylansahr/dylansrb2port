@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
   <meta name="description" content="Dylan's SRB2 Web Port brings the full game and soundtrack to your browser.">
   <meta name="theme-color" content="#101319">
-  <link rel="stylesheet" href="./style.css?v=cac5b96164931f0d">
+  <link rel="stylesheet" href="./style.css?v=98ef162589ae1823">
   <title>Dylan's SRB2 Web Port</title>
   <meta name="srb2-relay" content="https://dylansrb2-relay.onrender.com">
-  <link rel="modulepreload" href="./srb2.mjs?v=cac5b96164931f0d">
-  <link rel="preload" href="./srb2.wasm?v=cac5b96164931f0d" as="fetch" type="application/wasm" crossorigin>
+  <link rel="modulepreload" href="./srb2.mjs?v=98ef162589ae1823">
+  <link rel="preload" href="./srb2.wasm?v=98ef162589ae1823" as="fetch" type="application/wasm" crossorigin>
 </head>
 <body>
   <header class="masthead" inert>
@@ -18,7 +18,7 @@
         <div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></div>
         <h1>Dylan's SRB2 Web Port</h1>
       </div>
-      <div class="build-version">V1.6.1</div>
+      <div class="build-version">V1.8.0</div>
     </div>
   </header>
   <main class="container workspace">
@@ -43,6 +43,16 @@
           <p id="game-message" role="status"></p>
           <button id="cancel-join" class="button secondary compact" type="button" hidden>Cancel</button>
         </div>
+        <dialog id="game-file-dialog" aria-labelledby="game-file-title">
+          <form method="dialog">
+            <h2 id="game-file-title"></h2>
+            <p id="game-file-status" role="status"></p>
+            <input id="game-file-input" type="file" aria-label="Game file" hidden>
+            <a id="download-profile" class="button primary" download="SRB2 Profile.srb2profile" hidden>Download profile</a>
+            <button id="retry-profile-save" class="button primary" type="button" hidden>Save and reload</button>
+            <button id="close-game-file" class="button secondary">Cancel</button>
+          </form>
+        </dialog>
         <div id="loader" class="loader">
           <h2>Loading SRB2</h2>
           <p id="load-status" role="status">Preparing the game…</p>
@@ -59,6 +69,6 @@
     <a href="https://github.com/STJr/SRB2/releases/tag/SRB2_release_2.2.15">Official game files</a>
     <a href="./source.tar.gz" download>Source code</a>
   </footer>
-  <script type="module" src="./app.mjs?v=cac5b96164931f0d"></script>
+  <script type="module" src="./app.mjs?v=98ef162589ae1823"></script>
 </body>
 </html>

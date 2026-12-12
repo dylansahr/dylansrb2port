@@ -57,6 +57,21 @@ h1, h2, h3, p { margin: 0; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 1.05rem; min-width: 0; box-shadow: 0 12px 30px #05070b32; }
 .play-panel { padding: 1.05rem; }
 dialog h2 { font-size: 1.25rem; font-weight: 740; letter-spacing: -.02em; }
+#game-file-dialog {
+  width: min(calc(100% - 2rem), 28rem);
+  max-height: calc(100% - 2rem);
+  border: 1px solid #36465d;
+  border-radius: .75rem;
+  padding: 1.15rem;
+  background: var(--panel);
+  color: var(--ink);
+  touch-action: manipulation;
+}
+#game-file-dialog::backdrop { background: #0009; }
+#game-file-dialog form { display: grid; gap: .8rem; }
+#game-file-dialog p { color: var(--muted); }
+#game-file-dialog input { min-width: 0; width: 100%; }
+#download-profile { text-align: center; text-decoration: none; }
 .button {
   min-height: 2.75rem;
   padding: .48rem 1rem;

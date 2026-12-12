@@ -40,6 +40,13 @@ const loadStatus = byId("load-status");
 const retry = byId("retry");
 const downloadProgress = byId("download-progress");
 const gameStatus = byId("game-status");
+const fileDialog = byId("game-file-dialog");
+const fileTitle = byId("game-file-title");
+const fileStatus = byId("game-file-status");
+const fileInput = byId("game-file-input");
+const profileLink = byId("download-profile");
+const retryProfileSave = byId("retry-profile-save");
+const closeFile = byId("close-game-file");
 const touch = createTouchControls(screen);
 let directoryRequest;
 let directoryRows = [];
@@ -61,6 +68,11 @@ let nextCommand;
 let transport;
 let syncing;
 let syncTimer;
+let canSave = false;
+let saveBeforeReload;
+let fileSelection;
+let readingFile = false;
+let profileURL;
 let lastLog = "";
 const addonDownload = createAddonDownload(() => transport, () => runtime.FS);
 const packetLimit = 1450;
@@ -104,8 +116,6 @@ try {
 }
 
 function setScreenFill(fill) {
-  // Older engine configs may still contain their own fullscreenscale value.
-  if (!running) return;
   viewport.classList.toggle("filled", fill);
   try {
     localStorage.setItem(screenFillPreference, String(fill));
@@ -140,7 +150,7 @@ document.addEventListener("fullscreenchange", () => {
   if (running) canvas.focus({ preventScroll: true });
 });
 document.addEventListener("keydown", event => {
-  if (!running || !document.fullscreenEnabled || event.key !== "F11" ||
+  if (!running || fileDialog.open || !document.fullscreenEnabled || event.key !== "F11" ||
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   event.preventDefault();
   event.stopPropagation();
@@ -483,9 +493,147 @@ function syncSaves(populate) {
 }
 
 function saveProgress() {
-  if (!running || syncing) return;
+  if (!running || !canSave || syncing || saveBeforeReload) return;
   syncing = syncSaves(false).catch(() => {}).finally(() => { syncing = null; });
 }
+
+function showFileDialog(title, message) {
+  if (document.pointerLockElement === canvas) document.exitPointerLock();
+  fileTitle.textContent = title;
+  fileStatus.textContent = message;
+  fileInput.value = "";
+  fileInput.hidden = true;
+  profileLink.hidden = true;
+  retryProfileSave.hidden = true;
+  closeFile.hidden = false;
+  closeFile.disabled = false;
+  closeFile.textContent = "Cancel";
+  if (!fileDialog.open) fileDialog.showModal();
+}
+
+function chooseGameFile(modelPack) {
+  if (!modelPack && !canSave) {
+    runtime._Web_ProfileFileSelected(-1);
+    return;
+  }
+  const extensions = modelPack ? ["zip", "pk3", "7z"] : ["srb2profile"];
+  fileSelection = { modelPack, extensions };
+  showFileDialog(modelPack ? "Install a model pack" : "Import a profile",
+    modelPack ? "Choose a ZIP, PK3, or 7z model pack." : "Choose an .srb2profile file from this device.");
+  fileInput.accept = extensions.map(extension => "." + extension).join(",");
+  fileInput.hidden = false;
+  fileInput.focus();
+}
+
+function notifyFileSelection(selection, status) {
+  if (selection.modelPack) runtime._Web_ModelFileSelected(status);
+  else runtime._Web_ProfileFileSelected(status);
+}
+
+fileInput.addEventListener("change", async () => {
+  const file = fileInput.files[0];
+  const selection = fileSelection;
+  if (!file || !selection || readingFile) return;
+  const index = selection.extensions.indexOf(file.name.split(".").at(-1).toLowerCase());
+  if (index < 0 || !file.size) {
+    fileStatus.textContent = "Choose a file in one of the supported formats.";
+    fileInput.value = "";
+    return;
+  }
+  const path = selection.modelPack ? "/tmp/model-pack." + selection.extensions[index] : "/tmp/import.srb2profile";
+  const fs = runtime.FS;
+  readingFile = fileInput.disabled = closeFile.disabled = true;
+  fileStatus.textContent = "Reading " + file.name + "…";
+  try {
+    const stream = fs.open(path, "w");
+    try {
+      const chunkSize = 4 * 1024 * 1024;
+      for (let start = 0; start < file.size; start += chunkSize) {
+        const buffer = await file.slice(start, start + chunkSize).arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        fs.write(stream, bytes, 0, bytes.length);
+      }
+    } finally {
+      fs.close(stream);
+    }
+    fileSelection = undefined;
+    notifyFileSelection(selection, index + 1);
+    fileDialog.close();
+  } catch {
+    if (fs.analyzePath(path).exists) fs.unlink(path);
+    fileStatus.textContent = "The browser couldn’t read this file. Choose it again or try a smaller file.";
+    fileInput.value = "";
+  } finally {
+    readingFile = fileInput.disabled = closeFile.disabled = false;
+  }
+});
+
+fileDialog.addEventListener("cancel", event => {
+  if (readingFile || saveBeforeReload) event.preventDefault();
+});
+fileDialog.addEventListener("close", () => {
+  if (fileDialog.open) return;
+  if (fileSelection) {
+    notifyFileSelection(fileSelection, 0);
+    fileSelection = undefined;
+  }
+  if (profileURL) {
+    const url = profileURL;
+    profileURL = undefined;
+    profileLink.removeAttribute("href");
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+  if (running) canvas.focus({ preventScroll: true });
+});
+
+function downloadProfile() {
+  const fs = runtime.FS;
+  const path = "/tmp/export.srb2profile";
+  showFileDialog("Export a profile", "Save this file to move your settings and saves to another installation.");
+  closeFile.textContent = "Close";
+  try {
+    const bytes = fs.readFile(path);
+    profileURL = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+    profileLink.href = profileURL;
+    profileLink.hidden = false;
+    profileLink.focus();
+  } catch {
+    fileStatus.textContent = "The browser couldn’t prepare the profile download.";
+  } finally {
+    if (fs.analyzePath(path).exists) fs.unlink(path);
+  }
+}
+
+const nextPresetKey = "srb2-next-preset";
+async function persistAndReload(preset) {
+  if (saveBeforeReload) return false;
+  if (!canSave) return false;
+  saveBeforeReload = { preset };
+  await completeReload();
+  return true;
+}
+
+async function completeReload() {
+  const { preset } = saveBeforeReload;
+  showFileDialog(preset ? "Load add-on preset" : "Profile imported",
+    "Saving to this browser before reloading…");
+  closeFile.hidden = true;
+  try {
+    await syncing;
+    await syncSaves(false);
+    if (preset) sessionStorage.setItem(nextPresetKey, preset);
+    location.reload();
+  } catch {
+    fileStatus.textContent = "Browser storage couldn’t save your changes. Try saving again.";
+    retryProfileSave.hidden = false;
+    if (preset) closeFile.hidden = false;
+  }
+}
+
+retryProfileSave.addEventListener("click", () => void completeReload());
+closeFile.addEventListener("click", () => {
+  if (saveBeforeReload?.preset && !closeFile.hidden) saveBeforeReload = undefined;
+});
 
 function launchFailed(message) {
   relayAttempt?.abort();
@@ -534,6 +682,16 @@ async function startGame() {
       locateFile: filename => new URL(filename + buildQuery, import.meta.url).href,
       getScreenFill: () => viewport.classList.contains("filled"),
       setScreenFill,
+      chooseGameFile,
+      downloadProfile,
+      persistImportedProfile() {
+        void persistAndReload();
+      },
+      restartForPreset(path) {
+        if (!canSave || saveBeforeReload) return false;
+        void persistAndReload(path);
+        return true;
+      },
       isFullscreen,
       setFullscreen,
       srb2Transport: gameTransport,
@@ -607,6 +765,7 @@ async function startGame() {
     try {
       runtime.FS.mount(runtime.IDBFS, {}, "/save");
       await syncSaves(true);
+      canSave = true;
       syncTimer = setInterval(saveProgress, 8000);
     } catch {
       console.warn("Browser storage is unavailable for SRB2 saves.");
@@ -622,7 +781,17 @@ async function startGame() {
     canvas.hidden = false;
     screen.classList.add("running");
     // Keep SDL windowed so the canvas follows the page's layout.
-    const result = runtime.callMain(["-home", "/save", "-win", "-nolog"]);
+    const args = ["-home", "/save", "-win", "-nolog"];
+    try {
+      const preset = sessionStorage.getItem(nextPresetKey);
+      sessionStorage.removeItem(nextPresetKey);
+      if (preset?.startsWith("/save/") && !/["\r\n]/.test(preset) && runtime.FS.analyzePath(preset).exists) {
+        args.push("+exec", preset);
+      }
+    } catch {
+      // Browser storage can be disabled independently of game startup.
+    }
+    const result = runtime.callMain(args);
     if (result?.catch) result.catch(error => launchFailed(String(error)));
   } catch (error) {
     launchFailed(`SRB2 couldn’t start. ${lastLog || error.message}`);
